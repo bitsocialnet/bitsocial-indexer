@@ -679,3 +679,32 @@ test('served raw is unchanged without reply pages and withheld when it does not 
   assert.equal(getThread('raw-plain')?.post.raw, plain);
   assert.equal(getThread('raw-broken')?.post.raw, null);
 });
+
+test('archive reads preserve historical records without revalidating them as network input', () => {
+  // Archives already contain pre-rename comments and author edits that old
+  // nodes signed without communityPublicKey. pkc-js 0.0.189 rightly refuses
+  // those as *network* input, but an indexer must continue to serve its stored
+  // historical record; this API path never feeds archive JSON back to pkc-js.
+  const historical = JSON.stringify({
+    comment: {
+      content: 'historical archive record',
+      subplebbitAddress: 'legacy-board.eth',
+      signature: { signedPropertyNames: ['content', 'subplebbitAddress'] },
+    },
+    commentUpdate: {
+      cid: 'legacy-raw',
+      edit: {
+        content: 'historical edit',
+        signature: { signedPropertyNames: ['content'] },
+      },
+    },
+  });
+  insertComments([makeComment({ cid: 'legacy-raw', content: 'historical archive record', raw: historical })]);
+
+  assert.equal(getThread('legacy-raw')?.post.raw, historical);
+  assert.equal(
+    listPosts({ community: COMMUNITY, limit: 100 }).posts.find((post) => post.cid === 'legacy-raw')?.raw,
+    historical,
+  );
+  assert.equal(searchPosts({ q: 'historical archive record' }).posts.find((post) => post.cid === 'legacy-raw')?.raw, historical);
+});
