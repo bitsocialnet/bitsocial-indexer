@@ -22,21 +22,21 @@
     "agent:verify": "npm run doctor:check && npm run typecheck && npm run perf:check && npm run build"
   },
   "dependencies": {
-    "next": "^16.4.2",
+    "next": "^16.4.6",
     "react": "19.2.7",
     "react-dom": "19.2.7"
   },
   "devDependencies": {
+    "@playwright/cli": "0.1.19",
     "@types/node": "^26.1.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "agentation": "3.0.2",
-    "react-doctor": "0.9.14",
-    "typescript": "^6.0.3",
-    "@playwright/cli": "0.1.19",
     "bippy": "0.7.3",
     "esbuild": "0.28.2",
-    "modern-web-guidance": "1.0.0"
+    "modern-web-guidance": "1.0.0",
+    "react-doctor": "0.9.14",
+    "typescript": "^6.0.3"
   },
   "overrides": {
     "brace-expansion@1": "1.1.21",
