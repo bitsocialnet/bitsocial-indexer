@@ -319,6 +319,17 @@ function redactRaw(raw: string | null): string | null {
   return JSON.stringify({ ...parsed, commentUpdate: skeleton ? { ...rest, replies: skeleton } : rest });
 }
 
+/** The columns a tombstone never serves, nulled. */
+const TOMBSTONE_REDACTION = {
+  title: null,
+  content: null,
+  link: null,
+  thumbnail_url: null,
+  author_address: null,
+  author_name: null,
+  raw: null,
+} as const;
+
 /**
  * Tombstone redaction: removed (mod) / deleted (author) / takedown (operator
  * blocklist) comments keep their row so thread structure survives, but their
@@ -327,16 +338,7 @@ function redactRaw(raw: string | null): string | null {
  */
 function serve(row: ServedComment): ServedComment {
   if (!row.removed && !row.deleted && !row.takedown) return { ...row, raw: redactRaw(row.raw) };
-  return {
-    ...row,
-    title: null,
-    content: null,
-    link: null,
-    thumbnail_url: null,
-    author_address: null,
-    author_name: null,
-    raw: null,
-  };
+  return { ...row, ...TOMBSTONE_REDACTION };
 }
 
 // ── communities ────────────────────────────────────────────────────────────
@@ -633,7 +635,9 @@ function blockedBy(
  * Same serve-time redaction as removed/deleted tombstones, but operator-owned
  * and fully reversible: content columns are never touched — only the `takedown`
  * flag and the FTS index. Rows whose entry disappeared from the list are
- * restored (flag cleared, FTS re-indexed from the stored content).
+ * restored (flag cleared, FTS re-indexed from the stored content), except
+ * takedowns that came with an imported snapshot (imported_takedowns), which
+ * no blocklist can lift: the source redacted them before export.
  */
 export function setBlocklist(entries: BlocklistEntry[]): void {
   blocklist = new Map(entries.map((e) => [e.cid, e]));
@@ -648,20 +652,31 @@ export function setBlocklist(entries: BlocklistEntry[]): void {
   const restore = database.prepare(
     'UPDATE comments SET takedown = 0, takedown_reason = NULL WHERE cid = ?',
   );
+  const restoreImportedReason = database.prepare(
+    'UPDATE comments SET takedown_reason = @reason WHERE cid = @cid AND takedown_reason IS NOT @reason',
+  );
 
   database.transaction(() => {
     // Restore rows that are no longer matched by any entry.
     const taken = database
       .prepare(
-        `SELECT cid, post_cid, title, content, author_name, pending_approval, removed, deleted
-           FROM comments WHERE takedown = 1`,
+        `SELECT c.cid, c.post_cid, c.title, c.content, c.author_name, c.pending_approval, c.removed, c.deleted,
+                i.cid IS NOT NULL AS imported, i.reason AS imported_reason
+           FROM comments c LEFT JOIN imported_takedowns i ON i.cid = c.cid
+          WHERE c.takedown = 1`,
       )
-      .all() as Pick<
+      .all() as (Pick<
       Comment,
       'cid' | 'post_cid' | 'title' | 'content' | 'author_name' | 'pending_approval' | 'removed' | 'deleted'
-    >[];
+    > & { imported: number; imported_reason: string | null })[];
     for (const row of taken) {
       if (blockedBy(row.cid, row.post_cid)) continue;
+      if (row.imported) {
+        // Stays taken down. Only the source's reason comes back, in case an
+        // operator entry for the same CID had replaced it.
+        restoreImportedReason.run({ cid: row.cid, reason: row.imported_reason });
+        continue;
+      }
       restore.run(row.cid);
       // Back into search — unless the row is a tombstone for other reasons.
       if (!row.pending_approval && !row.removed && !row.deleted) {
@@ -715,6 +730,84 @@ export function* servedComments(extra: BlocklistEntry[] = []): Generator<ServedC
     const hit = row.takedown ? undefined : blockedBy(row.cid, row.post_cid, list);
     yield serve(hit ? { ...row, takedown: 1, takedown_reason: hit.reason } : row);
   }
+}
+
+// ── snapshot import ──────────────────────────────────────────────────────────
+
+/** Every stored community and comment, served or not. Zero for both = a fresh database. */
+export function storedCounts(): { communities: number; comments: number } {
+  return one<{ communities: number; comments: number }>(
+    'SELECT (SELECT COUNT(*) FROM communities) AS communities, (SELECT COUNT(*) FROM comments) AS comments',
+  )!;
+}
+
+export interface SnapshotWriter {
+  community(row: Community): void;
+  /** False when the row was skipped (mod-queue content is never stored). */
+  comment(row: Comment): boolean;
+}
+
+/**
+ * Writers for loading snapshot rows (see ../import-snapshot.ts) into an empty
+ * database. The caller owns the transaction and has validated each row.
+ *
+ * A removed, deleted or taken-down row is stored with its content columns
+ * nulled whatever the snapshot holds, and never enters the FTS index. A
+ * snapshot takedown is also recorded in imported_takedowns, so setBlocklist
+ * never lifts it. `extra` is the operator's own blocklist: it redacts matching
+ * rows the same reversible way setBlocklist does, keeping their content.
+ */
+export function snapshotWriter(extra: BlocklistEntry[] = []): SnapshotWriter {
+  const database = getDb();
+  const list = new Map(extra.map((e) => [e.cid, e]));
+  const insertCommunity = database.prepare(
+    `INSERT INTO communities
+       (address, title, description, added_at, last_indexed_at, last_complete_posts_crawl_at, safe_for_work, nsfw)
+     VALUES
+       (@address, @title, @description, @added_at, @last_indexed_at, @last_complete_posts_crawl_at, @safe_for_work, @nsfw)`,
+  );
+  const insertComment = database.prepare(
+    `INSERT INTO comments
+       (cid, community_address, post_cid, parent_cid, depth, timestamp,
+        author_address, author_name, title, content, link, thumbnail_url,
+        upvote_count, downvote_count, reply_count, raw, indexed_at, removed_at,
+        first_seen_at, last_seen_at, pending_approval, removed, deleted, mod_reason, upstream_archived,
+        nsfw, takedown, takedown_reason)
+     VALUES
+       (@cid, @community_address, @post_cid, @parent_cid, @depth, @timestamp,
+        @author_address, @author_name, @title, @content, @link, @thumbnail_url,
+        @upvote_count, @downvote_count, @reply_count, @raw, @indexed_at, @removed_at,
+        @first_seen_at, @last_seen_at, 0, @removed, @deleted, @mod_reason, @upstream_archived,
+        @nsfw, @takedown, @takedown_reason)`,
+  );
+  const insertImportedTakedown = database.prepare(
+    'INSERT INTO imported_takedowns (cid, reason) VALUES (@cid, @reason)',
+  );
+  const insertFts = database.prepare(
+    'INSERT INTO comments_fts (cid, title, content, author_name) VALUES (@cid, @title, @content, @author_name)',
+  );
+
+  return {
+    community(row) {
+      insertCommunity.run(row);
+    },
+    comment(row) {
+      if (row.pending_approval) return false;
+      const tombstone = Boolean(row.removed || row.deleted || row.takedown);
+      const stored = tombstone ? { ...row, ...TOMBSTONE_REDACTION } : row;
+      const blocked = row.takedown ? undefined : blockedBy(row.cid, row.post_cid, list);
+      insertComment.run({
+        ...stored,
+        takedown: row.takedown || blocked ? 1 : 0,
+        takedown_reason: row.takedown ? row.takedown_reason : (blocked?.reason ?? null),
+      });
+      if (row.takedown) insertImportedTakedown.run({ cid: row.cid, reason: row.takedown_reason });
+      if (!tombstone && !blocked) {
+        insertFts.run({ cid: row.cid, title: row.title, content: row.content, author_name: row.author_name });
+      }
+      return true;
+    },
+  };
 }
 
 // ── search ───────────────────────────────────────────────────────────────────

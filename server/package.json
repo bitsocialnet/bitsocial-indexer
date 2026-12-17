@@ -15,6 +15,7 @@
     "start": "node dist/index.js",
     "seed": "tsx src/db/seed.ts",
     "snapshot": "tsx src/snapshot.ts",
+    "import-snapshot": "tsx src/import-snapshot.ts",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
