@@ -251,6 +251,8 @@ test('anything but a version 1 bitsocial-indexer snapshot is refused', async () 
   await assert.rejects(importSnapshot(variant('other-format', { format: 'something-else' }), ''), /not a bitsocial-indexer snapshot: manifest format is "something-else"/);
   await assert.rejects(importSnapshot(variant('v2', { version: 2 }), ''), /unsupported snapshot version 2; this indexer reads version 1/);
   await assert.rejects(importSnapshot(variant('no-files', { files: {} }), ''), /does not list communities\.jsonl\.gz/);
+  await assert.rejects(importSnapshot(variant('no-date', { created_at: undefined }), ''), /no valid created_at: undefined/);
+  await assert.rejects(importSnapshot(variant('bad-date', { created_at: 1e20 }), ''), /no valid created_at: 100000000000000000000/);
   assert.deepEqual(storedCounts(), { communities: 0, comments: 0 });
   assert.throws(() => parseManifest('{ nope'), /not valid JSON/);
   assert.throws(() => parseManifest('[]'), /not a bitsocial-indexer snapshot/);

@@ -88,6 +88,12 @@ export function parseManifest(text: string): SnapshotManifest {
   if (data.version !== SNAPSHOT_VERSION) {
     throw new Error(`unsupported snapshot version ${JSON.stringify(data.version)}; this indexer reads version ${SNAPSHOT_VERSION}`);
   }
+  // Checked here, not when the import is reported: a bad date found after the
+  // commit would fail the run with rows already written.
+  const createdAt = data.created_at;
+  if (typeof createdAt !== 'number' || !Number.isFinite(new Date(createdAt * 1000).getTime())) {
+    throw new Error(`manifest.json has no valid created_at: ${String(createdAt)}`);
+  }
   const files = isRecord(data.files) ? data.files : {};
   for (const name of FILES) {
     const file = files[name];
