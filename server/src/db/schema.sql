@@ -77,6 +77,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS comments_fts USING fts5(
   tokenize = 'porter unicode61'
 );
 
+-- Takedowns that came with an imported snapshot (see src/import-snapshot.ts).
+-- The source instance redacted these rows before exporting them, and this
+-- instance has no say over that decision: setBlocklist never lifts them,
+-- whatever BLOCKLIST_SOURCE holds. `reason` is the source's takedown_reason.
+CREATE TABLE IF NOT EXISTS imported_takedowns (
+  cid    TEXT PRIMARY KEY,
+  reason TEXT
+);
+
 -- Per-community crawl scheduling + retry bookkeeping.
 CREATE TABLE IF NOT EXISTS crawl_queue (
   community_address TEXT PRIMARY KEY,

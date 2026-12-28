@@ -1,6 +1,6 @@
 # Build stage: the TypeScript toolchain and the compiler for better-sqlite3's
 # native addon live here and never reach the runtime image.
-FROM node:22-slim AS build
+FROM node:24.24.0-slim AS build
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
@@ -25,7 +25,7 @@ RUN npm run build \
 # turns source-map support on — Node decoding pkc-js's shipped source maps into
 # ~235 MB of heap as its chunks loaded. Measured on the same 68-board crawl:
 # ~660 MB RSS via tsx versus ~290 MB here, with the JS heap flat at ~45 MB.
-FROM node:22-slim
+FROM node:24.24.0-slim
 
 WORKDIR /app
 ENV NODE_ENV=production

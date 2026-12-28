@@ -1,0 +1,34 @@
+name: Server checks
+
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-checks.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build

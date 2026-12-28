@@ -110,7 +110,10 @@ defaults to `comment`; `thread` takes down a post **and all its replies** by
 the post's CID). Add a CID to the file and it is redacted within a minute —
 the file is re-read whenever it changes, no restart needed; remove the entry
 and the stored content is served again (the redaction never destroys the
-archived data). A file that will not load (invalid JSON, unreadable, or behind
+archived data). Takedowns that came with an imported snapshot are the
+exception: they stay (see [Importing a snapshot](#importing-a-snapshot)).
+
+A file that will not load (invalid JSON, unreadable, or behind
 a directory the server cannot read) keeps the last list that loaded; only a
 file that does not exist empties the list. At startup there is no list to
 keep, so such a file stops the server from starting, while an absent file
@@ -273,6 +276,81 @@ as its redacted tombstone, though only for the bare lookup: with `author`,
 search, since a yes/no answer over redacted content would leak it. A CID mixed
 with other words is an ordinary text search.
 
+## Snapshots
+
+`npm run snapshot -- <output-dir>` (or `node dist/snapshot.js <output-dir>` in
+the Docker image) writes a downloadable copy of everything the instance serves:
+
+| File | Contents |
+|------|----------|
+| `communities.jsonl.gz` | One community per line, as `GET /api/communities` returns it |
+| `comments.jsonl.gz` | One comment per line, as `GET /api/posts/:cid` returns it, grouped by thread with the original post first |
+| `manifest.json` | Format name and version, creation time, and record count, size and SHA-256 of each file |
+
+A snapshot holds only what the API serves. Mod-queue comments are left out.
+Removed, deleted and taken-down comments stay as tombstones with their content
+nulled, so threads keep their shape. With `BLOCKLIST_SOURCE` set, the file is
+read again and applied on top of the takedowns already stored, so an entry the
+server has not polled yet is still redacted. If that file cannot be read, no
+snapshot is written. The export only reads the database. With
+`BLOCKLIST_SOURCE` unset, only stored takedowns apply.
+
+The export runs in one read transaction while the crawler keeps writing. It
+never overwrites: the output directory must not exist yet, and a failed run
+leaves nothing behind. In Docker, run it next to the server, for example
+`docker compose exec server node dist/snapshot.js /data/snapshots/2026-11-23`.
+
+Content taken down after a snapshot is published remains in that copy. Publish
+snapshots somewhere you can replace them, and generate a new one after each
+takedown.
+
+## Importing a snapshot
+
+`npm run import-snapshot -- <dir-or-url>` (or
+`node dist/import-snapshot.js <dir-or-url>` in the Docker image) loads a
+published snapshot into a fresh database. A new mirror then starts with the
+source's full history, including threads already gone from the network,
+instead of only what is live when it first crawls. The source is a snapshot
+directory or its `manifest.json`, on disk or over HTTP(S), for example
+`https://api.5archive.org/snapshots/latest/`.
+
+Nothing is written until the manifest names format
+`bitsocial-indexer-snapshot` version 1 and each file matches the size and
+SHA-256 it lists. A URL is downloaded to a temporary directory first, each
+file capped at its listed size. Communities and comments then go in in one
+transaction that also checks the record counts, so a failed import leaves the
+database as it was.
+
+The import only accepts an empty database, with no communities and no
+comments, and refuses anything else. It never merges into or overwrites what
+an instance crawled itself. Run it before the server's first start; with
+Docker Compose:
+
+```bash
+docker compose run --rm server node dist/import-snapshot.js https://api.5archive.org/snapshots/latest/
+```
+
+Imported comments keep their first and last seen times, `upstream_archived`,
+`nsfw` and moderation flags, and each community keeps its last complete crawl
+time. Threads the source had archived stay archived. A thread still live at
+export time is archived after this instance's first complete crawl if it is
+gone from the network by then.
+
+Tombstones stay redacted: removed, deleted and taken-down comments are stored
+with their content nulled, even if a file carries content for them. A takedown
+in the snapshot is permanent here. `BLOCKLIST_SOURCE` can add takedowns but
+never lifts one that came with the snapshot, and a later crawl that finds the
+comment upstream does not serve it again. Your own `BLOCKLIST_SOURCE` is
+applied to the imported rows during the import (an unreadable file aborts it)
+and keeps working as usual afterwards. A thread-scope takedown on the source
+covers the replies in the snapshot; replies this instance crawls later fall
+under its own blocklist only.
+
+A community's resolved NSFW flag is recomputed at startup from this
+instance's own signals: its `NSFW_OVERRIDES_SOURCE` and
+`DIRECTORY_DEFAULTS_SOURCE`, plus the declared `safeForWork` and comment
+`nsfw` flags the snapshot carries.
+
 ## Running your own instance
 
 `bitsocial-indexer` is a **tool, not a hosted service** — there is no central
@@ -280,7 +358,10 @@ instance. To run one:
 
 1. Deploy this engine (Docker, a VPS, etc.).
 2. Set `COMMUNITIES` / `COMMUNITIES_SOURCE` to the communities you want.
-3. Optionally re-skin `webui` (override the theme tokens in
+3. To mirror an existing archive with its full history, import its latest
+   snapshot before the first start (see
+   [Importing a snapshot](#importing-a-snapshot)).
+4. Optionally re-skin `webui` (override the theme tokens in
    [`webui/app/globals.css`](webui/app/globals.css)) and add your own branding,
    ads, or analytics in your own deployment repo.
 
