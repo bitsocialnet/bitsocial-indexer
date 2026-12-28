@@ -26,7 +26,7 @@ interface Seed {
 const COMMUNITIES: Record<string, { title: string; description: string }> = {
   'technology.bso': { title: 'Technology', description: 'Computing, networks, and the decentralized web.' },
   'art.bso': { title: 'Art', description: 'Original work, critique, and process.' },
-  'bitcoin.eth': { title: 'Bitcoin', description: 'Peer-to-peer electronic cash.' },
+  'bitcoin.bso': { title: 'Bitcoin', description: 'Peer-to-peer electronic cash.' },
   'movies.bso': { title: 'Movies', description: 'Film discussion and recommendations.' },
 };
 
@@ -34,7 +34,7 @@ const THREADS: Seed[] = [
   {
     community: 'technology.bso',
     title: 'Self-hosting a search index for a p2p network',
-    author: 'satoshi.eth',
+    author: 'satoshi.bso',
     content:
       'Been running an indexer that crawls a handful of communities into SQLite + FTS5. Search latency is sub-millisecond even at a few hundred thousand comments. Anyone else self-hosting discovery layers?',
     up: 142,
@@ -53,7 +53,7 @@ const THREADS: Seed[] = [
     up: 67,
     down: 1,
     hours: 9,
-    replies: [{ author: 'satoshi.eth', content: 'Cache the last-known CID and resolve in the background. Stale-while-revalidate.', up: 14, hours: 8 }],
+    replies: [{ author: 'satoshi.bso', content: 'Cache the last-known CID and resolve in the background. Stale-while-revalidate.', up: 14, hours: 8 }],
   },
   {
     community: 'art.bso',
@@ -70,7 +70,7 @@ const THREADS: Seed[] = [
     ],
   },
   {
-    community: 'bitcoin.eth',
+    community: 'bitcoin.bso',
     title: 'What actually happens to fees at the next halving?',
     author: 'anon',
     content: 'Block subsidy drops again. Curious whether fee pressure has matured enough to matter this cycle or if it is still subsidy-dominated.',
