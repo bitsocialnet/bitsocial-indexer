@@ -7,8 +7,10 @@ import { startNsfwOverrides, stopNsfwOverrides } from './nsfw.js';
 
 async function main(): Promise<void> {
   getDb(); // initialise schema
-  await startBlocklist(); // apply operator takedowns before serving anything
-  await startNsfwOverrides(); // …and the operator's NSFW verdicts
+  // Applying takedowns recomputes NSFW flags. Load the operator verdicts
+  // first so a malformed override file cannot silently clear persisted flags.
+  await startNsfwOverrides();
+  await startBlocklist();
 
   if (config.seedDemo) {
     const { seedDemo } = await import('./db/seed.js');
