@@ -249,7 +249,10 @@ export async function resolveDirectorySafeForWork(
   let complete = true;
   await runWithConcurrency([...defaults], DIRECTORY_CONCURRENCY, async ([code, safeForWork]) => {
     const listSource = directoryListSource(source, code);
-    if (!listSource) return;
+    if (!listSource) {
+      complete = false;
+      return;
+    }
     try {
       for (const item of await loadSource(listSource)) {
         const address = parseCommunityEntry(item);
@@ -277,15 +280,19 @@ let reloadingDirectory = false;
  */
 export async function reloadDirectory(source = config.directoryDefaultsSource): Promise<boolean> {
   if (reloadingDirectory) return false;
+  const run = generation;
   reloadingDirectory = true;
   try {
     const directory = await resolveDirectorySafeForWork(source);
-    if (!directory) return false;
+    if (!directory || run !== generation) return false;
     if (directory.entries.length) {
       console.log(`[crawler] ${directory.entries.length} addresses carry a directory safeForWork verdict`);
     }
     setDirectorySafeForWork(directory.entries, directory.complete);
     return directory.complete;
+  } catch (err) {
+    console.error('[crawler] failed to apply directory verdicts:', err);
+    return false;
   } finally {
     reloadingDirectory = false;
   }
@@ -539,32 +546,36 @@ export async function tick(): Promise<void> {
 let timer: NodeJS.Timeout | undefined;
 let reloadTimer: NodeJS.Timeout | undefined;
 let directoryTimer: NodeJS.Timeout | undefined;
+let generation = 0;
 
 /**
  * Read DIRECTORY_DEFAULTS_SOURCE, then retry on the reload interval until a
  * read reaches every list.
  */
-async function startDirectory(): Promise<void> {
-  if (await reloadDirectory()) return;
-  directoryTimer = setInterval(() => {
+async function startDirectory(run: number): Promise<void> {
+  if ((await reloadDirectory()) || run !== generation) return;
+  const retry = setInterval(() => {
     void reloadDirectory().then((complete) => {
-      if (complete) clearInterval(directoryTimer);
+      if (complete) clearInterval(retry);
     });
   }, config.communitiesReloadMs);
+  directoryTimer = retry;
   console.log(`[crawler] retrying DIRECTORY_DEFAULTS_SOURCE every ${config.communitiesReloadMs}ms until it is read`);
 }
 
 export async function startCrawler(): Promise<void> {
+  const run = generation;
   if (!hasConfiguredCommunities()) {
     console.log('[crawler] idle — no communities configured (COMMUNITIES / COMMUNITIES_SOURCE empty).');
     // The archive is still served, and no stored NSFW flag is lowered until
     // the directory has been read (see applyNsfwSignals).
-    if (config.directoryDefaultsSource) await startDirectory();
+    if (config.directoryDefaultsSource) await startDirectory(run);
     return;
   }
   // An unreadable source still schedules the inline list and keeps the last
   // schedule; the reload timer below retries it.
   const communities = await resolveCommunities();
+  if (run !== generation) return;
   const scheduled = communities ?? config.communities;
   console.log(`[crawler] scheduling ${scheduled.length} communities`);
   for (const address of scheduled) {
@@ -577,7 +588,8 @@ export async function startCrawler(): Promise<void> {
   }
   // The directory verdicts outrank inference, so apply them before the first
   // pass rather than after it.
-  await startDirectory();
+  await startDirectory(run);
+  if (run !== generation) return;
   const reclaimed = reclaimAbandoned();
   if (reclaimed) console.log(`[crawler] reclaimed ${reclaimed} crawl leases abandoned by a previous run`);
   console.log(
@@ -588,10 +600,12 @@ export async function startCrawler(): Promise<void> {
     console.log(`[crawler] re-reading COMMUNITIES_SOURCE every ${config.communitiesReloadMs}ms`);
   }
   await tick();
+  if (run !== generation) return;
   timer = setInterval(() => void tick(), config.crawlIntervalMs);
 }
 
 export function stopCrawler(): void {
+  generation++;
   if (timer) clearInterval(timer);
   if (reloadTimer) clearInterval(reloadTimer);
   if (directoryTimer) clearInterval(directoryTimer);

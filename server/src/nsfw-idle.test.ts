@@ -25,7 +25,7 @@ process.env.DIRECTORY_DEFAULTS_SOURCE = join(dir, '5chan-directories-defaults.js
 process.env.COMMUNITIES = '';
 process.env.COMMUNITIES_SOURCE = '';
 
-const { startCrawler, stopCrawler } = await import('./crawler/crawler.js');
+const { startCrawler, stopCrawler, reloadDirectory } = await import('./crawler/crawler.js');
 const { getCommunity, getDb, setNsfwOverrides, upsertCommunity } = await import('./db/index.js');
 
 /** A community the previous run resolved NSFW, and stored as such. */
@@ -50,6 +50,48 @@ test('an idle crawler still reads the directory, so stored NSFW flags can be low
     // The operator lifts the override.
     setNsfwOverrides([]);
     assert.equal(nsfw('overridden.bso'), 0, 'removing the override lowers the flag');
+  } finally {
+    stopCrawler();
+  }
+});
+
+test('a defaults filename with no derivable lists preserves the last directory verdict', async () => {
+  const other = join(dir, 'renamed.json');
+  writeFileSync(other, JSON.stringify({ directories: { b: { features: { safeForWork: false } } } }));
+  storedNsfw('dir-nsfw.bso');
+  assert.equal(await reloadDirectory(), true);
+  assert.equal(await reloadDirectory(other), false);
+  assert.equal(nsfw('dir-nsfw.bso'), 1);
+  writeFileSync(other, JSON.stringify({ directories: {} }));
+  assert.equal(await reloadDirectory(other), true);
+  assert.equal(nsfw('dir-nsfw.bso'), 0);
+});
+
+test('a failed directory write leaves the previous in-memory verdict active until retry', async () => {
+  const other = join(dir, 'empty.json');
+  writeFileSync(other, JSON.stringify({ directories: {} }));
+  upsertCommunity({ address: 'dir-nsfw.bso' });
+  assert.equal(await reloadDirectory(), true);
+  getDb().pragma('query_only = ON');
+  try {
+    assert.equal(await reloadDirectory(other), false);
+  } finally {
+    getDb().pragma('query_only = OFF');
+  }
+  setNsfwOverrides([]);
+  assert.equal(nsfw('dir-nsfw.bso'), 1);
+  assert.equal(await reloadDirectory(other), true);
+  assert.equal(nsfw('dir-nsfw.bso'), 0);
+});
+
+test('stopping while the first directory read is pending leaves no retry interval', async (t) => {
+  rmSync(join(dir, '5chan-directories-defaults.json'), { force: true });
+  const intervals = t.mock.method(globalThis, 'setInterval');
+  try {
+    const starting = startCrawler();
+    stopCrawler();
+    await starting;
+    assert.equal(intervals.mock.callCount(), 0);
   } finally {
     stopCrawler();
   }

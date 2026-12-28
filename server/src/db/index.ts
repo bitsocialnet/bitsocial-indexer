@@ -494,7 +494,11 @@ const storedSafeForWork = (value: number | null): boolean | undefined =>
  * the partial index over flagged comments, and instances index tens of
  * communities, not millions.
  */
-export function applyNsfwSignals(): void {
+export function applyNsfwSignals(
+  overrides = nsfwOverrides,
+  directory = directorySafeForWork,
+  complete = directoryComplete,
+): void {
   const database = getDb();
   // Only comments still served count. A flagged post that moderators removed
   // (or its author deleted, or the operator took down) is not content the
@@ -520,16 +524,16 @@ export function applyNsfwSignals(): void {
   database.transaction(() => {
     for (const row of rows) {
       const signals: NsfwSignals = {
-        override: nsfwOverrides.get(row.address),
+        override: overrides.get(row.address),
         safeForWork: storedSafeForWork(row.safe_for_work),
-        directorySafeForWork: directorySafeForWork.get(row.address),
+        directorySafeForWork: directory.get(row.address),
         inferred: inferred.has(row.address),
       };
       // Not read yet is not "listed nowhere": a list not read yet may name the
       // address NSFW, and the stricter directory verdict wins. Unless a signal
       // that outranks the directory decides, keep a stored NSFW verdict instead
       // of lowering it on what was read so far.
-      const awaitingDirectory = !directoryComplete && signals.override === undefined && signals.safeForWork === undefined;
+      const awaitingDirectory = !complete && signals.override === undefined && signals.safeForWork === undefined;
       const next = (resolveNsfw(signals) || (awaitingDirectory && row.nsfw === 1)) ? 1 : 0;
       if (next !== row.nsfw) update.run({ address: row.address, nsfw: next });
     }
@@ -538,8 +542,9 @@ export function applyNsfwSignals(): void {
 
 /** Apply operator overrides (see ../nsfw.ts for the file loader). */
 export function setNsfwOverrides(entries: NsfwOverride[]): void {
-  nsfwOverrides = new Map(entries.map((e) => [e.address, e.nsfw]));
-  applyNsfwSignals();
+  const next = new Map(entries.map((e) => [e.address, e.nsfw]));
+  applyNsfwSignals(next);
+  nsfwOverrides = next;
 }
 
 /**
@@ -557,9 +562,9 @@ export function setNsfwOverrides(entries: NsfwOverride[]): void {
 export function setDirectorySafeForWork(entries: { address: string; safeForWork: boolean }[], complete = true): void {
   const next = complete ? new Map<string, boolean>() : new Map(directorySafeForWork);
   for (const { address, safeForWork } of entries) next.set(address, (next.get(address) ?? true) && safeForWork);
+  applyNsfwSignals(nsfwOverrides, next, complete);
   directorySafeForWork = next;
   directoryComplete = complete;
-  applyNsfwSignals();
 }
 
 // ── posts / threads ──────────────────────────────────────────────────────────
@@ -666,7 +671,7 @@ function blockedBy(
  * no blocklist can lift: the source redacted them before export.
  */
 export function setBlocklist(entries: BlocklistEntry[]): void {
-  blocklist = new Map(entries.map((e) => [e.cid, e]));
+  const next = new Map(entries.map((e) => [e.cid, e]));
   const database = getDb();
   const deleteFts = database.prepare('DELETE FROM comments_fts WHERE cid = ?');
   const insertFts = database.prepare(
@@ -696,7 +701,7 @@ export function setBlocklist(entries: BlocklistEntry[]): void {
       'cid' | 'post_cid' | 'title' | 'content' | 'author_name' | 'pending_approval' | 'removed' | 'deleted'
     > & { imported: number; imported_reason: string | null })[];
     for (const row of taken) {
-      if (blockedBy(row.cid, row.post_cid)) continue;
+      if (blockedBy(row.cid, row.post_cid, next)) continue;
       if (row.imported) {
         // Stays taken down. Only the source's reason comes back, in case an
         // operator entry for the same CID had replaced it.
@@ -725,11 +730,10 @@ export function setBlocklist(entries: BlocklistEntry[]): void {
         deleteFts.run(t.cid);
       }
     }
+    // Restoring flagged content and updating its community must commit together.
+    applyNsfwSignals();
   })();
-  // A taken-down comment no longer counts towards NSFW inference, so the
-  // change applies now rather than at the next crawl pass. Otherwise
-  // restoring a flagged comment would leave its community lowered meanwhile.
-  applyNsfwSignals();
+  blocklist = next;
 }
 
 // ── snapshot export ──────────────────────────────────────────────────────────

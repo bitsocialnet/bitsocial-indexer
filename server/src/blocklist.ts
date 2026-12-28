@@ -68,18 +68,19 @@ export async function pollBlocklist(source = config.blocklistSource): Promise<bo
       return false;
     }
     // Missing file = empty blocklist (deleting the file restores everything).
-    if (lastMtimeMs !== -1) {
-      if (lastMtimeMs !== null) console.log(`[blocklist] ${source} is gone — blocklist cleared`);
-      lastMtimeMs = -1;
-      setBlocklist([]);
-    }
-    return true;
+    mtimeMs = -1;
   }
   if (mtimeMs === lastMtimeMs) return true;
   try {
+    if (mtimeMs === -1) {
+      setBlocklist([]);
+      if (lastMtimeMs !== null) console.log(`[blocklist] ${source} is gone — blocklist cleared`);
+      lastMtimeMs = -1;
+      return true;
+    }
     const entries = await loadBlocklist(source);
-    lastMtimeMs = mtimeMs;
     setBlocklist(entries);
+    lastMtimeMs = mtimeMs;
     console.log(`[blocklist] applied ${entries.length} entries from ${source}`);
     return true;
   } catch (err) {

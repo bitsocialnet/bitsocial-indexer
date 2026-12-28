@@ -75,18 +75,19 @@ export async function pollNsfwOverrides(source = config.nsfwOverridesSource): Pr
       return false;
     }
     // Missing file = no overrides (deleting the file drops back to the lists).
-    if (lastMtimeMs !== -1) {
-      if (lastMtimeMs !== null) console.log(`[nsfw] ${source} is gone — overrides cleared`);
-      lastMtimeMs = -1;
-      setNsfwOverrides([]);
-    }
-    return true;
+    mtimeMs = -1;
   }
   if (mtimeMs === lastMtimeMs) return true;
   try {
+    if (mtimeMs === -1) {
+      setNsfwOverrides([]);
+      if (lastMtimeMs !== null) console.log(`[nsfw] ${source} is gone — overrides cleared`);
+      lastMtimeMs = -1;
+      return true;
+    }
     const entries = await loadNsfwOverrides(source);
-    lastMtimeMs = mtimeMs;
     setNsfwOverrides(entries);
+    lastMtimeMs = mtimeMs;
     console.log(`[nsfw] applied ${entries.length} overrides from ${source}`);
     return true;
   } catch (err) {
