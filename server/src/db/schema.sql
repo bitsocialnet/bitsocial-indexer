@@ -4,7 +4,7 @@
 -- sync by the DB layer.
 
 CREATE TABLE IF NOT EXISTS communities (
-  address          TEXT PRIMARY KEY,           -- e.g. "art.bso" or an IPNS/ENS address
+  address          TEXT PRIMARY KEY,           -- e.g. "art.bso" or an IPNS public key
   title            TEXT,
   description      TEXT,
   added_at         INTEGER NOT NULL,           -- unix seconds
