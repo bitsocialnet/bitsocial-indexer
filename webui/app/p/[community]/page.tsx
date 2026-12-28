@@ -42,11 +42,10 @@ export default async function CommunityPage({ params }: Params) {
   // address is a 404, as in the sitemap route. Any API failure leaves that
   // unknown: throw to app/error.tsx (5xx) instead of answering 200 under that
   // title. Posts whose community row was never created stay browsable.
-  if (!pageRes.ok) throw new Error('The indexer API is unavailable.');
-  if (!metaRes.ok && pageRes.data.total === 0) {
-    if (metaRes.reason === 'not_found') notFound();
+  if (!pageRes.ok || (!metaRes.ok && metaRes.reason === 'unavailable')) {
     throw new Error('The indexer API is unavailable.');
   }
+  if (!metaRes.ok && pageRes.data.total === 0) notFound();
   const meta = metaRes.ok ? metaRes.data : null;
   const posts = pageRes.data.posts;
 
